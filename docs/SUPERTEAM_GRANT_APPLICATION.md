@@ -3,6 +3,7 @@
 - **Program:** Solana Foundation Nigeria Grants (`https://earn.superteam.fun/grants/solana-foundation-nigeria-grants/`)
 - **Project Name:** `sol-agent-preflight`
 - **Applicant / Team:** MeshFrontLab (Genesis Solomon, GitHub: `cy53rg`)
+- **Solana Payout Wallet (USDC):** `JCtSYvRhzVea6Y8yaKrhqVMQJzU1XQLTsVvmiQ8cNZF`
 - **Funding Requested:** `$5,000 USDC`
 - **Timeline:** 30 days (3 verifiable milestones)
 - **Open-Source Repository:** `https://github.com/cy53rg/sol-agent-preflight`
