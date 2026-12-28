@@ -1,3 +1,5 @@
+import os from "node:os";
+import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -27,6 +29,46 @@ const networkSchema = z
   .enum(["mainnet-beta", "devnet", "testnet"])
   .default("mainnet-beta");
 
+const httpRpcUrlSchema = z
+  .string()
+  .url()
+  .refine(
+    (u) => {
+      try {
+        const parsed = new URL(u);
+        return parsed.protocol === "https:" || parsed.protocol === "http:";
+      } catch {
+        return false;
+      }
+    },
+    { message: "rpcUrl must use http:// or https:// protocol." }
+  );
+
+export function validateSafeReplayFilePath(filePath: string): string {
+  if (!filePath || typeof filePath !== "string") {
+    throw new Error("replayFilePath must be a non-empty string.");
+  }
+  const segments = filePath.split(/[\\/]+/);
+  if (segments.includes("..")) {
+    throw new Error("replayFilePath must not contain '..' path traversal segments.");
+  }
+  if (!filePath.toLowerCase().endsWith(".json")) {
+    throw new Error("replayFilePath must end with .json.");
+  }
+  const resolved = path.resolve(filePath);
+  const allowedRoots = [path.resolve(process.cwd()), path.resolve(os.tmpdir())];
+  const insideAllowed = allowedRoots.some((root) => {
+    const rel = path.relative(root, resolved);
+    return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+  });
+  if (!insideAllowed) {
+    throw new Error(
+      "replayFilePath must stay inside the current working directory or system temp directory."
+    );
+  }
+  return resolved;
+}
+
 function jsonResult(payload: unknown, isError = false) {
   return {
     content: [
@@ -55,7 +97,7 @@ export function createSolanaPreflightMcpServer(
     {
       mint: z.string().min(1).describe("Base58 Solana SPL or Token-2022 mint address"),
       network: networkSchema.describe("Solana cluster (mainnet-beta, devnet, testnet)"),
-      rpcUrl: z.string().url().optional().describe("Optional custom Solana JSON-RPC URL")
+      rpcUrl: httpRpcUrlSchema.optional().describe("Optional custom Solana HTTP/HTTPS JSON-RPC URL")
     },
     async ({ mint, network, rpcUrl }) => {
       try {
@@ -80,7 +122,7 @@ export function createSolanaPreflightMcpServer(
     {
       programId: z.string().min(1).describe("Base58 Solana program public key"),
       network: networkSchema.describe("Solana cluster (mainnet-beta, devnet, testnet)"),
-      rpcUrl: z.string().url().optional().describe("Optional custom Solana JSON-RPC URL")
+      rpcUrl: httpRpcUrlSchema.optional().describe("Optional custom Solana HTTP/HTTPS JSON-RPC URL")
     },
     async ({ programId, network, rpcUrl }) => {
       try {
@@ -108,7 +150,7 @@ export function createSolanaPreflightMcpServer(
       minSol: z.number().min(0).optional().describe("Minimum recommended SOL balance (default 0.005)"),
       minUsdc: z.number().min(0).optional().describe("Minimum required USDC balance (default 0)"),
       usdcMint: z.string().optional().describe("Optional custom SPL token mint to check instead of cluster USDC"),
-      rpcUrl: z.string().url().optional().describe("Optional custom Solana JSON-RPC URL")
+      rpcUrl: httpRpcUrlSchema.optional().describe("Optional custom Solana HTTP/HTTPS JSON-RPC URL")
     },
     async ({ wallet, network, minSol, minUsdc, usdcMint, rpcUrl }) => {
       try {
@@ -169,12 +211,12 @@ export function createSolanaPreflightMcpServer(
       maxTxAgeSeconds: z.number().int().positive().optional().describe("Max accepted tx age in seconds (default 300)"),
       replayFilePath: z.string().optional().describe("Optional file path for crash-safe persistent replay store"),
       network: networkSchema.describe("Solana cluster (mainnet-beta, devnet, testnet)"),
-      rpcUrl: z.string().url().optional().describe("Optional custom Solana JSON-RPC URL")
+      rpcUrl: httpRpcUrlSchema.optional().describe("Optional custom Solana HTTP/HTTPS JSON-RPC URL")
     },
     async (args) => {
       try {
         const replayStore = args.replayFilePath
-          ? new FileReplayStore(args.replayFilePath)
+          ? new FileReplayStore(validateSafeReplayFilePath(args.replayFilePath))
           : defaultReplayStore;
         const result = await verifySolanaX402Payment({
           signature: args.signature,

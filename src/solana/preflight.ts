@@ -131,12 +131,29 @@ function analyzeToken2022Extension(rawExt: unknown): TokenExtensionFinding {
         state.newerTransferFee !== null
           ? (state.newerTransferFee as Record<string, unknown>)
           : {};
-      const bps = Number(newerFee.transferFeeBasisPoints ?? 0);
+      const olderFee =
+        typeof state.olderTransferFee === "object" &&
+        state.olderTransferFee !== null
+          ? (state.olderTransferFee as Record<string, unknown>)
+          : {};
+      const newerBps = Number(newerFee.transferFeeBasisPoints ?? 0);
+      const olderBps = Number(olderFee.transferFeeBasisPoints ?? 0);
+      const configAuthority =
+        typeof state.transferFeeConfigAuthority === "string"
+          ? state.transferFeeConfigAuthority
+          : null;
+      const maxBps = Math.max(
+        Number.isFinite(newerBps) ? newerBps : 0,
+        Number.isFinite(olderBps) ? olderBps : 0
+      );
+      const authNote = configAuthority
+        ? ` Fee config authority (${configAuthority}) can modify future fees.`
+        : "";
       return {
         extension: name,
-        risk: "WARN",
+        risk: maxBps > 0 || configAuthority ? "WARN" : "PASS",
         state,
-        note: `TransferFeeConfig active (${bps} bps). Recipients may receive less than the gross transfer amount; x402 verifiers must account for withheld fees.`
+        note: `TransferFeeConfig detected (newer=${newerBps} bps, older=${olderBps} bps).${authNote} Recipients may receive less than the gross transfer amount; x402 verifiers must check net received balances.`
       };
     }
     case "nonTransferable":
@@ -147,14 +164,44 @@ function analyzeToken2022Extension(rawExt: unknown): TokenExtensionFinding {
         note: "NonTransferable (soulbound) mint cannot be used for agent payments or x402 transfers."
       };
     case "transferHook": {
-      const hookProgram = state.programId ?? null;
+      const hookProgram =
+        typeof state.programId === "string" ? state.programId : null;
+      const hookAuthority =
+        typeof state.authority === "string" ? state.authority : null;
+      const hasRisk = Boolean(hookProgram || hookAuthority);
+      const parts: string[] = [];
+      if (hookProgram) {
+        parts.push(
+          `TransferHook invokes external program ${hookProgram} on every transfer, adding compute and execution risk.`
+        );
+      }
+      if (hookAuthority) {
+        parts.push(
+          `TransferHook authority (${hookAuthority}) can update the hook program.`
+        );
+      }
       return {
         extension: name,
-        risk: hookProgram ? "WARN" : "PASS",
+        risk: hasRisk ? "WARN" : "PASS",
         state,
-        note: hookProgram
-          ? `TransferHook invokes external program ${String(hookProgram)} on every transfer, adding compute and execution risk.`
-          : "TransferHook extension present with null programId."
+        note: hasRisk
+          ? parts.join(" ")
+          : "TransferHook extension present with null programId and null authority."
+      };
+    }
+    case "pausable": {
+      const paused = Boolean(state.paused);
+      const authority =
+        typeof state.authority === "string" ? state.authority : null;
+      return {
+        extension: name,
+        risk: paused ? "FAIL" : authority ? "WARN" : "PASS",
+        state,
+        note: paused
+          ? "Pausable mint is currently paused; token transfers are halted."
+          : authority
+            ? `Pausable extension active with authority (${authority}) able to halt transfers.`
+            : "Pausable extension present with null authority and unpaused state."
       };
     }
     case "defaultAccountState": {
@@ -331,10 +378,14 @@ export async function preflightSolanaMint(
   const isInitialized = Boolean(info.isInitialized);
   const decimals = typeof info.decimals === "number" ? info.decimals : null;
   const supply = typeof info.supply === "string" ? info.supply : null;
-  const supplyUi =
-    supply !== null && decimals !== null
-      ? formatAtomicAmount(BigInt(supply), decimals)
-      : null;
+  let supplyUi: string | null = null;
+  if (supply !== null && decimals !== null) {
+    try {
+      supplyUi = formatAtomicAmount(BigInt(supply), decimals);
+    } catch {
+      supplyUi = null;
+    }
+  }
   const mintAuthority =
     typeof info.mintAuthority === "string" ? info.mintAuthority : null;
   const freezeAuthority =
@@ -609,28 +660,32 @@ export async function preflightSolanaWallet(
   const usdcMint = options.usdcMint ?? SOLANA_NETWORKS[client.network].usdcMint;
   const checks: PreflightCheck[] = [];
 
+  const failEarly = (summary: string): WalletPreflightReport => ({
+    kind: "wallet",
+    verdict: "FAIL",
+    network: client.network,
+    rpcUrl: client.rpcUrl,
+    slot: null,
+    wallet: walletAddress,
+    solLamports: "0",
+    solBalance: "0",
+    usdcMint,
+    usdcRawAmount: "0",
+    usdcBalance: "0",
+    usdcTokenAccounts: 0,
+    checks,
+    summary
+  });
+
   if (!isValidSolanaAddress(walletAddress)) {
     checks.push({
       id: "wallet_address_format",
       status: "FAIL",
       message: "Invalid Solana base58 wallet address (expected 32-byte pubkey)."
     });
-    return {
-      kind: "wallet",
-      verdict: "FAIL",
-      network: client.network,
-      rpcUrl: client.rpcUrl,
-      slot: null,
-      wallet: walletAddress,
-      solLamports: "0",
-      solBalance: "0",
-      usdcMint,
-      usdcRawAmount: "0",
-      usdcBalance: "0",
-      usdcTokenAccounts: 0,
-      checks,
-      summary: `Wallet preflight FAILED: "${walletAddress}" is not a valid Solana public key.`
-    };
+    return failEarly(
+      `Wallet preflight FAILED: "${walletAddress}" is not a valid Solana public key.`
+    );
   }
 
   checks.push({
@@ -638,6 +693,35 @@ export async function preflightSolanaWallet(
     status: "PASS",
     message: "Valid 32-byte Solana base58 wallet address."
   });
+
+  if (!isValidSolanaAddress(usdcMint)) {
+    checks.push({
+      id: "wallet_usdc_mint_format",
+      status: "FAIL",
+      message: `Invalid Solana base58 token mint address: "${usdcMint}".`
+    });
+    return failEarly(
+      `Wallet preflight FAILED: "${usdcMint}" is not a valid SPL token mint.`
+    );
+  }
+
+  if (!Number.isFinite(minSol) || minSol < 0) {
+    checks.push({
+      id: "wallet_min_sol_param",
+      status: "FAIL",
+      message: `Invalid minSol threshold (${String(minSol)}); expected a finite number >= 0.`
+    });
+    return failEarly("Wallet preflight FAILED: invalid minSol threshold.");
+  }
+
+  if (!Number.isFinite(minUsdc) || minUsdc < 0) {
+    checks.push({
+      id: "wallet_min_usdc_param",
+      status: "FAIL",
+      message: `Invalid minUsdc threshold (${String(minUsdc)}); expected a finite number >= 0.`
+    });
+    return failEarly("Wallet preflight FAILED: invalid minUsdc threshold.");
+  }
 
   const [balRes, tokRes] = await Promise.all([
     client.getBalance(walletAddress),
@@ -671,15 +755,29 @@ export async function preflightSolanaWallet(
 
   const tokenAccounts = tokRes.value ?? [];
   let totalUsdcRaw = 0n;
+  let unfrozenUsdcRaw = 0n;
+  let frozenAccounts = 0;
   let usdcDecimals = 6;
 
   for (const entry of tokenAccounts) {
     if (isParsedAccountData(entry.account.data)) {
-      const tokenAmount = entry.account.data.parsed.info.tokenAmount as
+      const info = entry.account.data.parsed.info;
+      const tokenAmount = info.tokenAmount as
         | { amount?: string; decimals?: number }
         | undefined;
+      const isFrozen =
+        typeof info.state === "string" && info.state.toLowerCase() === "frozen";
+      if (isFrozen) frozenAccounts++;
       if (tokenAmount?.amount) {
-        totalUsdcRaw += BigInt(tokenAmount.amount);
+        try {
+          const amt = BigInt(tokenAmount.amount);
+          totalUsdcRaw += amt;
+          if (!isFrozen) {
+            unfrozenUsdcRaw += amt;
+          }
+        } catch {
+          // Ignore malformed RPC amount string
+        }
       }
       if (typeof tokenAmount?.decimals === "number") {
         usdcDecimals = tokenAmount.decimals;
@@ -688,13 +786,24 @@ export async function preflightSolanaWallet(
   }
 
   const usdcBalance = formatAtomicAmount(totalUsdcRaw, usdcDecimals);
+  const unfrozenBalance = formatAtomicAmount(unfrozenUsdcRaw, usdcDecimals);
   const minUsdcRaw = BigInt(Math.round(minUsdc * 10 ** usdcDecimals));
 
-  if (minUsdcRaw > 0n && totalUsdcRaw < minUsdcRaw) {
+  if (frozenAccounts > 0) {
+    const frozenStatus: Verdict =
+      minUsdcRaw > 0n && unfrozenUsdcRaw < minUsdcRaw ? "FAIL" : "WARN";
+    checks.push({
+      id: "wallet_usdc_frozen",
+      status: frozenStatus,
+      message: `Detected ${frozenAccounts} frozen token account(s) for mint ${usdcMint}. Spendable (unfrozen) balance is ${unfrozenBalance} USDC.`
+    });
+  }
+
+  if (minUsdcRaw > 0n && unfrozenUsdcRaw < minUsdcRaw) {
     checks.push({
       id: "wallet_usdc_balance",
       status: "FAIL",
-      message: `Insufficient USDC balance (${usdcBalance} USDC < required ${minUsdc} USDC on mint ${usdcMint}).`
+      message: `Insufficient spendable USDC balance (${unfrozenBalance} USDC unfrozen < required ${minUsdc} USDC on mint ${usdcMint}).`
     });
   } else if (tokenAccounts.length === 0) {
     checks.push({

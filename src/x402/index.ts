@@ -124,6 +124,12 @@ export function createSolanaX402Challenge(
   const nowSec = Math.floor(Date.now() / 1000);
   const ttlSeconds = config.ttlSeconds ?? 300;
   const maxTxAgeSeconds = config.maxTxAgeSeconds ?? 300;
+  if (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0) {
+    throw new Error("ttlSeconds must be a finite positive number.");
+  }
+  if (!Number.isFinite(maxTxAgeSeconds) || maxTxAgeSeconds <= 0) {
+    throw new Error("maxTxAgeSeconds must be a finite positive number.");
+  }
   const challengeId = `sol402_${crypto.randomBytes(12).toString("hex")}`;
 
   const solanaPayUrl = buildSolanaPayUrl({
@@ -316,6 +322,17 @@ function collectAllInstructions(
   return list;
 }
 
+const inFlightReplayLocks = new WeakMap<ReplayStore, Set<string>>();
+
+function getInFlightSet(store: ReplayStore): Set<string> {
+  let set = inFlightReplayLocks.get(store);
+  if (!set) {
+    set = new Set<string>();
+    inFlightReplayLocks.set(store, set);
+  }
+  return set;
+}
+
 export async function verifySolanaX402Payment(
   params: VerifySolanaX402Params
 ): Promise<X402VerifyResult> {
@@ -356,6 +373,12 @@ export async function verifySolanaX402Payment(
   if (!isSol && !isValidSolanaAddress(asset)) {
     return baseFail("INVALID_PARAMS", "Invalid SPL mint address.");
   }
+  if (!Number.isFinite(maxTxAgeSeconds) || maxTxAgeSeconds <= 0) {
+    return baseFail(
+      "INVALID_PARAMS",
+      "maxTxAgeSeconds must be a finite positive number."
+    );
+  }
 
   let minAmount: bigint;
   try {
@@ -367,256 +390,332 @@ export async function verifySolanaX402Payment(
     return baseFail("INVALID_PARAMS", "minAmountAtomic must be positive.");
   }
 
-  if (params.replayStore && (await params.replayStore.has(params.signature))) {
-    return baseFail(
-      "REPLAY_DETECTED",
-      `Transaction signature ${params.signature} has already been redeemed.`
-    );
+  const inFlightSet = params.replayStore
+    ? getInFlightSet(params.replayStore)
+    : null;
+  if (inFlightSet) {
+    if (inFlightSet.has(params.signature)) {
+      return baseFail(
+        "REPLAY_DETECTED",
+        `Transaction signature ${params.signature} is already being verified.`
+      );
+    }
+    inFlightSet.add(params.signature);
   }
 
-  const tx = await client.getTransaction(
-    params.signature,
-    params.commitment ?? "confirmed"
-  );
+  try {
+    if (params.replayStore && (await params.replayStore.has(params.signature))) {
+      return baseFail(
+        "REPLAY_DETECTED",
+        `Transaction signature ${params.signature} has already been redeemed.`
+      );
+    }
 
-  if (!tx) {
-    return baseFail(
-      "TX_NOT_FOUND",
-      `Confirmed transaction ${params.signature} not found on ${client.network}.`
+    const tx = await client.getTransaction(
+      params.signature,
+      params.commitment ?? "confirmed"
     );
-  }
 
-  if (!tx.meta || tx.meta.err !== null) {
-    return baseFail(
-      "TX_FAILED",
-      `Transaction failed on-chain: ${JSON.stringify(tx.meta?.err ?? "missing meta")}`,
-      { slot: tx.slot, blockTime: tx.blockTime }
+    if (!tx) {
+      return baseFail(
+        "TX_NOT_FOUND",
+        `Confirmed transaction ${params.signature} not found on ${client.network}.`
+      );
+    }
+
+    if (!tx.meta || tx.meta.err !== null) {
+      return baseFail(
+        "TX_FAILED",
+        `Transaction failed on-chain: ${JSON.stringify(tx.meta?.err ?? "missing meta")}`,
+        { slot: tx.slot, blockTime: tx.blockTime }
+      );
+    }
+
+    if (tx.blockTime === null || tx.blockTime === undefined) {
+      return baseFail(
+        "TX_STALE",
+        "Transaction has no blockTime; cannot validate payment freshness.",
+        { slot: tx.slot }
+      );
+    }
+
+    const ageSeconds = nowUnix - tx.blockTime;
+    if (ageSeconds > maxTxAgeSeconds) {
+      return baseFail(
+        "TX_STALE",
+        `Transaction age (${ageSeconds}s) exceeds maxTxAgeSeconds (${maxTxAgeSeconds}s).`,
+        { slot: tx.slot, blockTime: tx.blockTime, ageSeconds }
+      );
+    }
+    if (ageSeconds < -120) {
+      return baseFail(
+        "TX_STALE",
+        `Transaction blockTime is unexpectedly far in the future (${ageSeconds}s).`,
+        { slot: tx.slot, blockTime: tx.blockTime, ageSeconds }
+      );
+    }
+
+    // Merge static message accountKeys with v0 Address Lookup Table loadedAddresses
+    const staticKeys = extractAccountKeyStrings(tx.transaction.message.accountKeys);
+    const loadedWritable = tx.meta.loadedAddresses?.writable ?? [];
+    const loadedReadonly = tx.meta.loadedAddresses?.readonly ?? [];
+    const accountKeys = [...staticKeys, ...loadedWritable, ...loadedReadonly];
+    const payer = accountKeys[0] ?? null;
+
+    if (
+      params.expectedReference &&
+      !accountKeys.includes(params.expectedReference)
+    ) {
+      return baseFail(
+        "REFERENCE_MISSING",
+        `Expected Solana Pay reference ${params.expectedReference} was not included in transaction accountKeys.`,
+        { slot: tx.slot, blockTime: tx.blockTime, ageSeconds, payer }
+      );
+    }
+
+    const allInstructions = collectAllInstructions(
+      tx.transaction.message.instructions,
+      tx.meta.innerInstructions
     );
-  }
 
-  if (tx.blockTime === null || tx.blockTime === undefined) {
-    return baseFail(
-      "TX_STALE",
-      "Transaction has no blockTime; cannot validate payment freshness.",
-      { slot: tx.slot }
-    );
-  }
-
-  const ageSeconds = nowUnix - tx.blockTime;
-  if (ageSeconds > maxTxAgeSeconds) {
-    return baseFail(
-      "TX_STALE",
-      `Transaction age (${ageSeconds}s) exceeds maxTxAgeSeconds (${maxTxAgeSeconds}s).`,
-      { slot: tx.slot, blockTime: tx.blockTime, ageSeconds }
-    );
-  }
-  if (ageSeconds < -120) {
-    return baseFail(
-      "TX_STALE",
-      `Transaction blockTime is unexpectedly far in the future (${ageSeconds}s).`,
-      { slot: tx.slot, blockTime: tx.blockTime, ageSeconds }
-    );
-  }
-
-  const accountKeys = extractAccountKeyStrings(tx.transaction.message.accountKeys);
-  const payer = accountKeys[0] ?? null;
-
-  if (
-    params.expectedReference &&
-    !accountKeys.includes(params.expectedReference)
-  ) {
-    return baseFail(
-      "REFERENCE_MISSING",
-      `Expected Solana Pay reference ${params.expectedReference} was not included in transaction accountKeys.`,
-      { slot: tx.slot, blockTime: tx.blockTime, ageSeconds, payer }
-    );
-  }
-
-  const allInstructions = collectAllInstructions(
-    tx.transaction.message.instructions,
-    tx.meta.innerInstructions
-  );
-
-  if (isSol) {
-    for (const ix of allInstructions) {
-      const isSystem =
-        ix.program === "system" ||
-        ix.programId === SOLANA_PROGRAMS.SYSTEM_PROGRAM;
-      if (!isSystem || !ix.parsed || ix.parsed.type !== "transfer") continue;
-
-      const info = ix.parsed.info;
-      const dest = typeof info.destination === "string" ? info.destination : "";
-      const lamportsRaw = info.lamports;
-      if (dest !== params.expectedRecipient || lamportsRaw === undefined) continue;
-
-      const transferred = BigInt(String(lamportsRaw));
-      if (transferred >= minAmount) {
-        if (params.replayStore) {
-          await params.replayStore.add({
-            signature: params.signature,
-            consumedAt: nowUnix,
-            resource: params.resource,
-            amountAtomic: transferred.toString()
-          });
-        }
-        return {
-          valid: true,
-          code: "VERIFIED",
-          reason: `Verified native SOL transfer of ${transferred} lamports to ${params.expectedRecipient}.`,
-          network: client.network,
-          signature: params.signature,
-          slot: tx.slot,
-          blockTime: tx.blockTime,
-          ageSeconds,
-          payer: typeof info.source === "string" ? info.source : payer,
-          recipient: params.expectedRecipient,
-          asset: "SOL",
-          amountAtomic: transferred.toString(),
-          instructionType: "system.transfer"
-        };
+    const recordRedemption = async (
+      amountStr: string
+    ): Promise<boolean> => {
+      if (!params.replayStore) return true;
+      if (await params.replayStore.has(params.signature)) {
+        return false;
       }
-    }
-
-    return baseFail(
-      "PAYMENT_NOT_MATCHED",
-      `No system.transfer instruction to ${params.expectedRecipient} with >= ${minAmount} lamports found.`,
-      { slot: tx.slot, blockTime: tx.blockTime, ageSeconds, payer }
-    );
-  }
-
-  // Build lookup of post/pre token balances by account pubkey to verify owner & mint
-  const postBalByAcct = new Map<
-    string,
-    { owner?: string; mint: string; amount: bigint }
-  >();
-  const preBalByAcct = new Map<string, bigint>();
-
-  for (const pre of tx.meta.preTokenBalances ?? []) {
-    const acct = accountKeys[pre.accountIndex];
-    if (acct) {
-      preBalByAcct.set(acct, BigInt(pre.uiTokenAmount.amount));
-    }
-  }
-  for (const post of tx.meta.postTokenBalances ?? []) {
-    const acct = accountKeys[post.accountIndex];
-    if (acct) {
-      postBalByAcct.set(acct, {
-        owner: post.owner,
-        mint: post.mint,
-        amount: BigInt(post.uiTokenAmount.amount)
-      });
-    }
-  }
-
-  for (const ix of allInstructions) {
-    const isSplProgram =
-      ix.program === "spl-token" ||
-      ix.program === "spl-token-2022" ||
-      ix.programId === SOLANA_PROGRAMS.SPL_TOKEN ||
-      ix.programId === SOLANA_PROGRAMS.TOKEN_2022;
-
-    if (!isSplProgram || !ix.parsed) continue;
-    if (ix.parsed.type !== "transfer" && ix.parsed.type !== "transferChecked") {
-      continue;
-    }
-
-    const info = ix.parsed.info;
-    const destination =
-      typeof info.destination === "string" ? info.destination : "";
-    if (!destination) continue;
-
-    let amountAtomic: bigint | null = null;
-    if (ix.parsed.type === "transferChecked") {
-      const tokenAmount = info.tokenAmount as { amount?: string } | undefined;
-      if (tokenAmount?.amount) {
-        amountAtomic = BigInt(tokenAmount.amount);
-      } else if (typeof info.amount === "string") {
-        amountAtomic = BigInt(info.amount);
-      }
-    } else if (typeof info.amount === "string") {
-      amountAtomic = BigInt(info.amount);
-    }
-
-    if (amountAtomic === null || amountAtomic < minAmount) continue;
-
-    // Resolve destination token account owner and mint
-    let destOwner: string | undefined;
-    let destMint: string | undefined =
-      typeof info.mint === "string" ? info.mint : undefined;
-
-    const postInfo = postBalByAcct.get(destination);
-    if (postInfo) {
-      destOwner = postInfo.owner;
-      destMint = destMint ?? postInfo.mint;
-    }
-
-    // Fallback: if destination equals expectedRecipient directly (direct ATA specified as recipient)
-    const directRecipientMatch = destination === params.expectedRecipient;
-
-    // If owner or mint still unknown, inspect the token account via RPC
-    if ((!destOwner && !directRecipientMatch) || !destMint) {
-      const destAcct = await client.getAccountInfo(destination);
-      const data = destAcct.value?.data as ParsedAccountData | undefined;
-      if (data && typeof data === "object" && "parsed" in data) {
-        const parsedInfo = data.parsed.info;
-        if (!destOwner && typeof parsedInfo.owner === "string") {
-          destOwner = parsedInfo.owner;
-        }
-        if (!destMint && typeof parsedInfo.mint === "string") {
-          destMint = parsedInfo.mint;
-        }
-      }
-    }
-
-    const ownerMatches =
-      destOwner === params.expectedRecipient || directRecipientMatch;
-    const mintMatches = destMint === asset;
-
-    if (!ownerMatches || !mintMatches) continue;
-
-    // If balance deltas are available, verify net received amount (protects against Token-2022 transferFee shortfall)
-    let effectiveReceived = amountAtomic;
-    if (postInfo) {
-      const preAmt = preBalByAcct.get(destination) ?? 0n;
-      const delta = postInfo.amount - preAmt;
-      if (delta > 0n && delta < effectiveReceived) {
-        effectiveReceived = delta;
-      }
-    }
-
-    if (effectiveReceived < minAmount) continue;
-
-    if (params.replayStore) {
       await params.replayStore.add({
         signature: params.signature,
         consumedAt: nowUnix,
         resource: params.resource,
-        amountAtomic: effectiveReceived.toString()
+        amountAtomic: amountStr
       });
+      return true;
+    };
+
+    if (isSol) {
+      for (const ix of allInstructions) {
+        const isSystem =
+          ix.program === "system" ||
+          ix.programId === SOLANA_PROGRAMS.SYSTEM_PROGRAM;
+        if (!isSystem || !ix.parsed || ix.parsed.type !== "transfer") continue;
+
+        const info = ix.parsed.info;
+        const source = typeof info.source === "string" ? info.source : "";
+        const dest = typeof info.destination === "string" ? info.destination : "";
+        const lamportsRaw = info.lamports;
+        if (dest !== params.expectedRecipient || lamportsRaw === undefined) continue;
+        // Reject self-transfer wash instructions
+        if (source && source === dest) continue;
+
+        let effectiveReceived = BigInt(String(lamportsRaw));
+
+        // Verify net lamport balance increase when recipient is not the fee payer
+        const destIdx = accountKeys.indexOf(dest);
+        if (
+          destIdx >= 0 &&
+          dest !== payer &&
+          Array.isArray(tx.meta.preBalances) &&
+          Array.isArray(tx.meta.postBalances) &&
+          tx.meta.preBalances[destIdx] !== undefined &&
+          tx.meta.postBalances[destIdx] !== undefined
+        ) {
+          const netLamportDelta =
+            BigInt(tx.meta.postBalances[destIdx]) -
+            BigInt(tx.meta.preBalances[destIdx]);
+          if (netLamportDelta < effectiveReceived) {
+            effectiveReceived = netLamportDelta > 0n ? netLamportDelta : 0n;
+          }
+        }
+
+        if (effectiveReceived >= minAmount) {
+          const ok = await recordRedemption(effectiveReceived.toString());
+          if (!ok) {
+            return baseFail(
+              "REPLAY_DETECTED",
+              `Transaction signature ${params.signature} has already been redeemed.`
+            );
+          }
+          return {
+            valid: true,
+            code: "VERIFIED",
+            reason: `Verified native SOL transfer of ${effectiveReceived} lamports to ${params.expectedRecipient}.`,
+            network: client.network,
+            signature: params.signature,
+            slot: tx.slot,
+            blockTime: tx.blockTime,
+            ageSeconds,
+            payer: source || payer,
+            recipient: params.expectedRecipient,
+            asset: "SOL",
+            amountAtomic: effectiveReceived.toString(),
+            instructionType: "system.transfer"
+          };
+        }
+      }
+
+      return baseFail(
+        "PAYMENT_NOT_MATCHED",
+        `No system.transfer instruction to ${params.expectedRecipient} with >= ${minAmount} lamports found.`,
+        { slot: tx.slot, blockTime: tx.blockTime, ageSeconds, payer }
+      );
     }
 
-    return {
-      valid: true,
-      code: "VERIFIED",
-      reason: `Verified SPL ${ix.parsed.type} of ${effectiveReceived} atomic units (mint=${asset}) to ${params.expectedRecipient}.`,
-      network: client.network,
-      signature: params.signature,
-      slot: tx.slot,
-      blockTime: tx.blockTime,
-      ageSeconds,
-      payer: typeof info.authority === "string" ? info.authority : payer,
-      recipient: params.expectedRecipient,
-      asset,
-      amountAtomic: effectiveReceived.toString(),
-      instructionType: `spl-token.${ix.parsed.type}`
-    };
-  }
+    // Build lookup of post/pre token balances by account pubkey to verify owner & mint
+    const postBalByAcct = new Map<
+      string,
+      { owner?: string; mint: string; amount: bigint }
+    >();
+    const preBalByAcct = new Map<string, bigint>();
 
-  return baseFail(
-    "PAYMENT_NOT_MATCHED",
-    `No matching SPL transfer/transferChecked to ${params.expectedRecipient} for mint ${asset} with >= ${minAmount} atomic units found.`,
-    { slot: tx.slot, blockTime: tx.blockTime, ageSeconds, payer }
-  );
+    for (const pre of tx.meta.preTokenBalances ?? []) {
+      const acct = accountKeys[pre.accountIndex];
+      if (acct) {
+        preBalByAcct.set(acct, BigInt(pre.uiTokenAmount.amount));
+      }
+    }
+    for (const post of tx.meta.postTokenBalances ?? []) {
+      const acct = accountKeys[post.accountIndex];
+      if (acct) {
+        postBalByAcct.set(acct, {
+          owner: post.owner,
+          mint: post.mint,
+          amount: BigInt(post.uiTokenAmount.amount)
+        });
+      }
+    }
+
+    for (const ix of allInstructions) {
+      const isSplProgram =
+        ix.program === "spl-token" ||
+        ix.program === "spl-token-2022" ||
+        ix.programId === SOLANA_PROGRAMS.SPL_TOKEN ||
+        ix.programId === SOLANA_PROGRAMS.TOKEN_2022;
+
+      if (!isSplProgram || !ix.parsed) continue;
+      const ixType = ix.parsed.type;
+      if (
+        ixType !== "transfer" &&
+        ixType !== "transferChecked" &&
+        ixType !== "transferCheckedWithFee"
+      ) {
+        continue;
+      }
+
+      const info = ix.parsed.info;
+      const source = typeof info.source === "string" ? info.source : "";
+      const destination =
+        typeof info.destination === "string" ? info.destination : "";
+      if (!destination) continue;
+      // Reject SPL self-transfers to the exact same token account
+      if (source && source === destination) continue;
+
+      let amountAtomic: bigint | null = null;
+      if (ixType === "transferChecked" || ixType === "transferCheckedWithFee") {
+        const tokenAmount = info.tokenAmount as { amount?: string } | undefined;
+        if (tokenAmount?.amount) {
+          amountAtomic = BigInt(tokenAmount.amount);
+        } else if (typeof info.amount === "string") {
+          amountAtomic = BigInt(info.amount);
+        }
+        if (amountAtomic !== null && ixType === "transferCheckedWithFee") {
+          const feeAmount = info.feeAmount as { amount?: string } | undefined;
+          const fee = feeAmount?.amount
+            ? BigInt(feeAmount.amount)
+            : typeof info.fee === "string"
+              ? BigInt(info.fee)
+              : 0n;
+          amountAtomic = amountAtomic > fee ? amountAtomic - fee : 0n;
+        }
+      } else if (typeof info.amount === "string") {
+        amountAtomic = BigInt(info.amount);
+      }
+
+      if (amountAtomic === null || amountAtomic < minAmount) continue;
+
+      // Resolve destination token account owner and mint
+      let destOwner: string | undefined;
+      let destMint: string | undefined =
+        typeof info.mint === "string" ? info.mint : undefined;
+
+      const postInfo = postBalByAcct.get(destination);
+      if (postInfo) {
+        destOwner = postInfo.owner;
+        destMint = destMint ?? postInfo.mint;
+      }
+
+      // Fallback: if destination equals expectedRecipient directly (direct ATA specified as recipient)
+      const directRecipientMatch = destination === params.expectedRecipient;
+
+      // If owner or mint still unknown, inspect the token account via RPC
+      if ((!destOwner && !directRecipientMatch) || !destMint) {
+        const destAcct = await client.getAccountInfo(destination);
+        const data = destAcct.value?.data as ParsedAccountData | undefined;
+        if (data && typeof data === "object" && "parsed" in data) {
+          const parsedInfo = data.parsed.info;
+          if (!destOwner && typeof parsedInfo.owner === "string") {
+            destOwner = parsedInfo.owner;
+          }
+          if (!destMint && typeof parsedInfo.mint === "string") {
+            destMint = parsedInfo.mint;
+          }
+        }
+      }
+
+      const ownerMatches =
+        destOwner === params.expectedRecipient || directRecipientMatch;
+      const mintMatches = destMint === asset;
+
+      if (!ownerMatches || !mintMatches) continue;
+
+      // Verify net balance delta (protects against Token-2022 100% fee and same-tx wash transfers)
+      let effectiveReceived = amountAtomic;
+      if (postInfo) {
+        const preAmt = preBalByAcct.get(destination) ?? 0n;
+        const delta = postInfo.amount - preAmt;
+        if (delta < effectiveReceived) {
+          effectiveReceived = delta > 0n ? delta : 0n;
+        }
+      }
+
+      if (effectiveReceived < minAmount) continue;
+
+      const ok = await recordRedemption(effectiveReceived.toString());
+      if (!ok) {
+        return baseFail(
+          "REPLAY_DETECTED",
+          `Transaction signature ${params.signature} has already been redeemed.`
+        );
+      }
+
+      return {
+        valid: true,
+        code: "VERIFIED",
+        reason: `Verified SPL ${ixType} of ${effectiveReceived} atomic units (mint=${asset}) to ${params.expectedRecipient}.`,
+        network: client.network,
+        signature: params.signature,
+        slot: tx.slot,
+        blockTime: tx.blockTime,
+        ageSeconds,
+        payer: typeof info.authority === "string" ? info.authority : payer,
+        recipient: params.expectedRecipient,
+        asset,
+        amountAtomic: effectiveReceived.toString(),
+        instructionType: `spl-token.${ixType}`
+      };
+    }
+
+    return baseFail(
+      "PAYMENT_NOT_MATCHED",
+      `No matching SPL transfer/transferChecked/transferCheckedWithFee to ${params.expectedRecipient} for mint ${asset} with >= ${minAmount} atomic units found.`,
+      { slot: tx.slot, blockTime: tx.blockTime, ageSeconds, payer }
+    );
+  } finally {
+    if (inFlightSet) {
+      inFlightSet.delete(params.signature);
+    }
+  }
 }
 
 export interface X402HttpRequest {
@@ -671,9 +770,23 @@ function extractPaymentSignature(
     const trimmed = raw.trim();
     if (trimmed.startsWith("{")) {
       try {
-        const parsed = JSON.parse(trimmed) as { signature?: string; txSignature?: string };
-        if (parsed.signature) return parsed.signature.trim();
-        if (parsed.txSignature) return parsed.txSignature.trim();
+        const parsed = JSON.parse(trimmed) as {
+          signature?: unknown;
+          txSignature?: unknown;
+        };
+        if (
+          typeof parsed.signature === "string" &&
+          parsed.signature.trim().length > 0
+        ) {
+          return parsed.signature.trim();
+        }
+        if (
+          typeof parsed.txSignature === "string" &&
+          parsed.txSignature.trim().length > 0
+        ) {
+          return parsed.txSignature.trim();
+        }
+        continue;
       } catch {
         continue;
       }

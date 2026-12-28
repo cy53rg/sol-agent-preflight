@@ -221,6 +221,10 @@ export interface ParsedTransactionResponse {
     preTokenBalances?: TokenBalanceEntry[];
     postTokenBalances?: TokenBalanceEntry[];
     innerInstructions?: InnerInstructionGroup[];
+    loadedAddresses?: {
+      writable?: string[];
+      readonly?: string[];
+    };
     logMessages?: string[];
   } | null;
   transaction: {
