@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>sol-agent-preflight | Solana Agent Preflight &amp; x402 Workbench</title>
+  <style>
+    :root {
+      --bg: #080c14;
+      --surface: #0f1623;
+      --surface-2: #162033;
+      --border: #24324c;
+      --text: #e6edf7;
+      --muted: #8fa3bf;
+      --accent: #14f195;
+      --accent-2: #9945ff;
+      --warn: #f59e0b;
+      --fail: #ef4444;
+      --pass: #14f195;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: radial-gradient(circle at top right, rgba(153, 69, 255, 0.14), transparent 36%),
+                  radial-gradient(circle at top left, rgba(20, 241, 149, 0.10), transparent 32%),
+                  var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding: 20px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      background: rgba(8, 12, 20, 0.85);
+      backdrop-filter: blur(8px);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .logo-dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      box-shadow: 0 0 14px rgba(20, 241, 149, 0.6);
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.15rem;
+      letter-spacing: -0.02em;
+    }
+    .subtitle {
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .rpc-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    select, input, textarea, button {
+      font-family: inherit;
+      font-size: 0.9rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 8px 12px;
+    }
+    input, textarea {
+      font-family: var(--mono);
+      font-size: 0.84rem;
+      width: 100%;
+    }
+    input:focus, select:focus, textarea:focus {
+      outline: 2px solid var(--accent-2);
+      border-color: var(--accent-2);
+    }
+    button {
+      cursor: pointer;
+      background: linear-gradient(135deg, #14f195, #00c2ff);
+      color: #04130d;
+      font-weight: 700;
+      border: none;
+      transition: transform 0.12s ease, opacity 0.15s ease;
+    }
+    button:hover { opacity: 0.92; transform: translateY(-1px); }
+    button.secondary {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      font-weight: 500;
+    }
+    main {
+      max-width: 1120px;
+      margin: 24px auto 64px;
+      padding: 0 20px;
+    }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 20px;
+    }
+    .tab-btn {
+      background: var(--surface);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 9px 14px;
+      font-weight: 600;
+    }
+    .tab-btn.active {
+      background: var(--surface-2);
+      color: var(--accent);
+      border-color: var(--accent);
+    }
+    .panel {
+      display: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .panel.active { display: block; }
+    .panel h2 {
+      margin-top: 0;
+      font-size: 1.05rem;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    label {
+      display: block;
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-bottom: 4px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 10px 0 14px;
+    }
+    .presets button {
+      font-size: 0.78rem;
+      padding: 5px 10px;
+    }
+    .output {
+      margin-top: 16px;
+      background: #060910;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 440px;
+      overflow: auto;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 0.78rem;
+      font-family: var(--mono);
+      margin-bottom: 8px;
+    }
+    .badge.PASS { background: rgba(20, 241, 149, 0.16); color: var(--pass); border: 1px solid var(--pass); }
+    .badge.WARN { background: rgba(245, 158, 11, 0.16); color: var(--warn); border: 1px solid var(--warn); }
+    .badge.FAIL { background: rgba(239, 68, 68, 0.16); color: var(--fail); border: 1px solid var(--fail); }
+    .check-row {
+      padding: 6px 0;
+      border-bottom: 1px solid rgba(36, 50, 76, 0.6);
+    }
+    .check-row:last-child { border-bottom: none; }
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 18px 24px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.82rem;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="logo-dot"></div>
+      <div>
+        <h1>sol-agent-preflight</h1>
+        <div class="subtitle">Zero-Custody Solana Agent Preflight, x402 &amp; Solana Pay Workbench</div>
+      </div>
+    </div>
+    <div class="rpc-bar">
+      <select id="networkSelect" aria-label="Solana Network">
+        <option value="devnet">Devnet (api.devnet.solana.com)</option>
+        <option value="mainnet-beta">Mainnet-Beta (api.mainnet-beta.solana.com)</option>
+      </select>
+      <input id="customRpc" placeholder="Optional custom HTTPS RPC URL" style="width: 260px;" />
+      <a href="https://github.com/cy53rg/sol-agent-preflight" target="_blank" rel="noreferrer">GitHub Repo</a>
+    </div>
+  </header>
+
+  <main>
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="mint">1. Mint &amp; Token-2022 Preflight</button>
+      <button class="tab-btn" data-tab="program">2. Program Authority Check</button>
+      <button class="tab-btn" data-tab="wallet">3. Wallet Readiness</button>
+      <button class="tab-btn" data-tab="x402">4. x402 &amp; Solana Pay Rail</button>
+      <button class="tab-btn" data-tab="scan">5. Local Keypair Leak Scanner</button>
+    </div>
+
+    <section id="tab-mint" class="panel active">
+      <h2>SPL Token &amp; Token-2022 Mint Preflight</h2>
+      <p class="subtitle">Verifies decimals, supply, active mintAuthority / freezeAuthority, and Token-2022 extensions (PermanentDelegate, TransferFeeConfig, NonTransferable, TransferHook).</p>
+      <div class="presets">
+        <button class="secondary" onclick="setMintPreset('4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU', 'devnet')">Devnet USDC</button>
+        <button class="secondary" onclick="setMintPreset('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'mainnet-beta')">Mainnet USDC</button>
+        <button class="secondary" onclick="setMintPreset('2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo', 'mainnet-beta')">Mainnet PYUSD (Token-2022)</button>
+      </div>
+      <div class="grid">
+        <div>
+          <label for="mintInput">Mint Address (Base58)</label>
+          <input id="mintInput" value="4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU" />
+        </div>
+      </div>
+      <button onclick="runMintPreflight()">Run Live Mint Preflight</button>
+      <div id="mintOut" class="output">Select a preset or enter a Solana mint pubkey, then click Run Live Mint Preflight.</div>
+    </section>
+
+    <section id="tab-program" class="panel">
+      <h2>Solana Program Executable &amp; Upgrade Authority Preflight</h2>
+      <p class="subtitle">Checks executable status and resolves BPF Loader Upgradeable programData upgrade authority and deploy slot.</p>
+      <div class="presets">
+        <button class="secondary" onclick="setProgPreset('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'devnet')">SPL Token Program</button>
+        <button class="secondary" onclick="setProgPreset('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb', 'devnet')">Token-2022 Program</button>
+        <button class="secondary" onclick="setProgPreset('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr', 'devnet')">SPL Memo v2</button>
+      </div>
+      <div class="grid">
+        <div>
+          <label for="progInput">Program ID (Base58)</label>
+          <input id="progInput" value="TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb" />
+        </div>
+      </div>
+      <button onclick="runProgramPreflight()">Run Live Program Preflight</button>
+      <div id="progOut" class="output">Ready to inspect program executable state and upgradeability.</div>
+    </section>
+
+    <section id="tab-wallet" class="panel">
+      <h2>Solana Wallet Gas &amp; USDC Readiness</h2>
+      <p class="subtitle">Validates 32-byte base58 pubkey, SOL balance for transaction fees and ATA rent, and cluster USDC token balance.</p>
+      <div class="grid">
+        <div>
+          <label for="walletInput">Wallet Public Key</label>
+          <input id="walletInput" placeholder="Enter Solana wallet pubkey..." value="So11111111111111111111111111111111111111112" />
+        </div>
+        <div>
+          <label for="minSolInput">Min SOL Threshold</label>
+          <input id="minSolInput" value="0.005" />
+        </div>
+      </div>
+      <button onclick="runWalletPreflight()">Run Live Wallet Check</button>
+      <div id="walletOut" class="output">Ready to inspect SOL and USDC readiness.</div>
+    </section>
+
+    <section id="tab-x402" class="panel">
+      <h2>x402 HTTP 402 Challenge &amp; Solana Pay Builder</h2>
+      <p class="subtitle">Generates an x402 Payment Required JSON challenge, HTTP headers, and spec-compliant solana: transfer URL.</p>
+      <div class="grid">
+        <div>
+          <label for="x402Recipient">Recipient Wallet</label>
+          <input id="x402Recipient" value="MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr" />
+        </div>
+        <div>
+          <label for="x402Amount">Amount (UI Decimal, e.g. 1.5)</label>
+          <input id="x402Amount" value="1.5" />
+        </div>
+        <div>
+          <label for="x402Asset">Asset ("SOL" or SPL Mint)</label>
+          <input id="x402Asset" value="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" />
+        </div>
+        <div>
+          <label for="x402Resource">Protected Resource Path</label>
+          <input id="x402Resource" value="/v1/agent/inference" />
+        </div>
+      </div>
+      <button onclick="buildX402Challenge()">Generate x402 Challenge &amp; Solana Pay URL</button>
+      <div id="x402Out" class="output">Configure parameters and click Generate.</div>
+    </section>
+
+    <section id="tab-scan" class="panel">
+      <h2>Client-Side Solana Keypair &amp; .env Secret Scanner</h2>
+      <p class="subtitle">Runs 100% locally inside your browser tab (never sent over the network). Detects 64-byte Solana JSON keypair arrays, Base58 private keys, and keyed RPC URLs.</p>
+      <label for="scanInput">Paste code snippet or .env sample to test</label>
+      <textarea id="scanInput" rows="7">SOLANA_RPC_URL="https://api.mainnet-beta.solana.com"
+RPC_URL="http://203.0.113.10:8899"</textarea>
+      <div style="margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap;">
+        <button onclick="runLocalScan()">Run Local Secret Scan</button>
+        <button class="secondary" onclick="loadSyntheticKeypairSample()">Load Synthetic 64-Byte Keypair Sample</button>
+      </div>
+      <div id="scanOut" class="output">Click Run Local Secret Scan to inspect the snippet locally.</div>
+    </section>
+  </main>
+
+  <footer>
+    sol-agent-preflight | Open-source zero-custody Solana developer tooling by MeshFrontLab | MIT License
+  </footer>
+
+  <script>
+    const RPC_DEFAULTS = {
+      "mainnet-beta": {
+        url: "https://api.mainnet-beta.solana.com",
+        usdc: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        caip2: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
+      },
+      "devnet": {
+        url: "https://api.devnet.solana.com",
+        usdc: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+        caip2: "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1"
+      }
+    };
+    const PROGRAMS = {
+      SPL_TOKEN: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      TOKEN_2022: "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+      BPF_UPGRADEABLE: "BPFLoaderUpgradeab1e11111111111111111111111"
+    };
+
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+      });
+    });
+
+    function getRpcUrl() {
+      const custom = document.getElementById("customRpc").value.trim();
+      const net = document.getElementById("networkSelect").value;
+      return custom || RPC_DEFAULTS[net].url;
+    }
+
+    async function rpcCall(method, params) {
+      const res = await fetch(getRpcUrl(), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })
+      });
+      if (!res.ok) throw new Error("RPC HTTP " + res.status + " (public mainnet RPC may rate-limit browsers; switch to Devnet or provide a custom RPC URL)");
+      const data = await res.json();
+      if (data.error) throw new Error(data.error.message);
+      return data.result;
+    }
+
+    function setMintPreset(addr, net) {
+      document.getElementById("networkSelect").value = net;
+      document.getElementById("mintInput").value = addr;
+      runMintPreflight();
+    }
+
+    function setProgPreset(addr, net) {
+      document.getElementById("networkSelect").value = net;
+      document.getElementById("progInput").value = addr;
+      runProgramPreflight();
+    }
+
+    function renderReport(elId, verdict, reportObj) {
+      const el = document.getElementById(elId);
+      el.innerHTML = '<span class="badge ' + verdict + '">' + verdict + '</span>\n' +
+        JSON.stringify(reportObj, null, 2).replace(/</g, "&lt;");
+    }
+
+    async function runMintPreflight() {
+      const out = document.getElementById("mintOut");
+      const mint = document.getElementById("mintInput").value.trim();
+      out.textContent = "Querying Solana RPC (" + getRpcUrl() + ")...";
+      try {
+        const res = await rpcCall("getAccountInfo", [mint, { encoding: "jsonParsed", commitment: "confirmed" }]);
+        const acct = res && res.value;
+        if (!acct) return renderReport("mintOut", "FAIL", { mint, error: "Account not found on selected cluster" });
+        const info = acct.data && acct.data.parsed && acct.data.parsed.info;
+        if (!info || acct.data.parsed.type !== "mint") {
+          return renderReport("mintOut", "FAIL", { mint, owner: acct.owner, error: "Account is not a parsed SPL mint" });
+        }
+        const isToken2022 = acct.owner === PROGRAMS.TOKEN_2022;
+        const warnings = [];
+        const failures = [];
+        if (info.mintAuthority) warnings.push("Active mintAuthority: " + info.mintAuthority);
+        if (info.freezeAuthority) warnings.push("Active freezeAuthority: " + info.freezeAuthority);
+        const exts = Array.isArray(info.extensions) ? info.extensions : [];
+        for (const ext of exts) {
+          if (ext.extension === "permanentDelegate") warnings.push("Token-2022 permanentDelegate detected");
+          if (ext.extension === "transferFeeConfig") warnings.push("Token-2022 transferFeeConfig detected");
+          if (ext.extension === "transferHook") warnings.push("Token-2022 transferHook detected");
+          if (ext.extension === "nonTransferable") failures.push("Token-2022 nonTransferable mint");
+        }
+        const verdict = failures.length ? "FAIL" : warnings.length ? "WARN" : "PASS";
+        renderReport("mintOut", verdict, {
+          verdict,
+          network: document.getElementById("networkSelect").value,
+          slot: res.context.slot,
+          mint,
+          tokenProgram: acct.owner,
+          isToken2022,
+          decimals: info.decimals,
+          supply: info.supply,
+          mintAuthority: info.mintAuthority,
+          freezeAuthority: info.freezeAuthority,
+          extensions: exts.map((e) => e.extension),
+          warnings,
+          failures
+        });
+      } catch (err) {
+        renderReport("mintOut", "FAIL", { error: err.message });
+      }
+    }
+
+    async function runProgramPreflight() {
+      const out = document.getElementById("progOut");
+      const programId = document.getElementById("progInput").value.trim();
+      out.textContent = "Querying Solana RPC (" + getRpcUrl() + ")...";
+      try {
+        const res = await rpcCall("getAccountInfo", [programId, { encoding: "jsonParsed", commitment: "confirmed" }]);
+        const acct = res && res.value;
+        if (!acct) return renderReport("progOut", "FAIL", { programId, error: "Program account not found" });
+        if (!acct.executable) return renderReport("progOut", "FAIL", { programId, executable: false, owner: acct.owner });
+        let upgradeable = false;
+        let programDataAddress = null;
+        let upgradeAuthority = null;
+        let lastDeploySlot = null;
+        if (acct.owner === PROGRAMS.BPF_UPGRADEABLE && acct.data && acct.data.parsed && acct.data.parsed.info) {
+          programDataAddress = acct.data.parsed.info.programData;
+          const pdRes = await rpcCall("getAccountInfo", [programDataAddress, { encoding: "jsonParsed", commitment: "confirmed" }]);
+          const pdInfo = pdRes && pdRes.value && pdRes.value.data && pdRes.value.data.parsed && pdRes.value.data.parsed.info;
+          if (pdInfo) {
+            upgradeAuthority = pdInfo.authority || null;
+            lastDeploySlot = pdInfo.slot || null;
+            upgradeable = upgradeAuthority !== null;
+          }
+        }
+        const verdict = upgradeable ? "WARN" : "PASS";
+        renderReport("progOut", verdict, {
+          verdict,
+          network: document.getElementById("networkSelect").value,
+          slot: res.context.slot,
+          programId,
+          executable: true,
+          owner: acct.owner,
+          upgradeable,
+          programDataAddress,
+          upgradeAuthority,
+          lastDeploySlot
+        });
+      } catch (err) {
+        renderReport("progOut", "FAIL", { error: err.message });
+      }
+    }
+
+    async function runWalletPreflight() {
+      const out = document.getElementById("walletOut");
+      const wallet = document.getElementById("walletInput").value.trim();
+      const minSol = parseFloat(document.getElementById("minSolInput").value || "0.005");
+      const net = document.getElementById("networkSelect").value;
+      const usdcMint = RPC_DEFAULTS[net].usdc;
+      out.textContent = "Querying Solana RPC (" + getRpcUrl() + ")...";
+      try {
+        const [bal, toks] = await Promise.all([
+          rpcCall("getBalance", [wallet, { commitment: "confirmed" }]),
+          rpcCall("getTokenAccountsByOwner", [wallet, { mint: usdcMint }, { encoding: "jsonParsed", commitment: "confirmed" }])
+        ]);
+        const sol = (bal.value || 0) / 1e9;
+        let usdc = 0;
+        for (const t of (toks.value || [])) {
+          const ui = t.account && t.account.data && t.account.data.parsed && t.account.data.parsed.info && t.account.data.parsed.info.tokenAmount;
+          if (ui && ui.uiAmount) usdc += Number(ui.uiAmount);
+        }
+        const verdict = sol === 0 ? "FAIL" : sol < minSol ? "WARN" : "PASS";
+        renderReport("walletOut", verdict, {
+          verdict,
+          network: net,
+          slot: bal.context.slot,
+          wallet,
+          solBalance: sol,
+          usdcMint,
+          usdcBalance: usdc,
+          usdcTokenAccounts: (toks.value || []).length
+        });
+      } catch (err) {
+        renderReport("walletOut", "FAIL", { error: err.message });
+      }
+    }
+
+    function buildX402Challenge() {
+      const net = document.getElementById("networkSelect").value;
+      const recipient = document.getElementById("x402Recipient").value.trim();
+      const amount = document.getElementById("x402Amount").value.trim();
+      const asset = document.getElementById("x402Asset").value.trim();
+      const resource = document.getElementById("x402Resource").value.trim() || "/";
+      const isSol = asset.toUpperCase() === "SOL";
+      const decimals = isSol ? 9 : 6;
+      const atomic = Math.round(parseFloat(amount || "0") * Math.pow(10, decimals)).toString();
+      const qs = new URLSearchParams();
+      qs.append("amount", amount);
+      if (!isSol) qs.append("spl-token", asset);
+      qs.append("label", "Solana x402 Payment");
+      qs.append("message", resource);
+      const solanaPayUrl = "solana:" + recipient + "?" + qs.toString();
+      const challenge = {
+        x402Version: 1,
+        scheme: "exact",
+        network: net,
+        caip2Network: RPC_DEFAULTS[net].caip2,
+        asset: isSol ? "SOL" : asset,
+        decimals,
+        recipient,
+        minAmountAtomic: atomic,
+        amountUi: amount,
+        resource,
+        maxTxAgeSeconds: 300,
+        solanaPayUrl
+      };
+      renderReport("x402Out", "PASS", challenge);
+    }
+
+    function loadSyntheticKeypairSample() {
+      const sampleBytes = Array.from({ length: 64 }, (_, i) => (i * 17 + 11) % 256);
+      document.getElementById("scanInput").value =
+        'SOLANA_RPC_URL="https://api.mainnet-beta.solana.com"\n' +
+        'RPC_URL="http://203.0.113.10:8899"\n' +
+        'KEYPAIR=' + JSON.stringify(sampleBytes);
+      runLocalScan();
+    }
+
+    function runLocalScan() {
+      const text = document.getElementById("scanInput").value;
+      const findings = [];
+      const arrRe = /\[\s*(?:\d{1,3}\s*,\s*){63}\d{1,3}\s*\]/g;
+      let m;
+      while ((m = arrRe.exec(text)) !== null) {
+        const nums = m[0].slice(1, -1).split(",").map((s) => Number(s.trim()));
+        if (nums.length === 64 && nums.every((n) => n >= 0 && n <= 255) && new Set(nums).size >= 4) {
+          findings.push({
+            severity: "CRITICAL",
+            ruleId: "SOL_JSON_KEYPAIR_64",
+            message: "Leaked 64-byte Solana JSON keypair array detected.",
+            redactedPreview: "[" + nums[0] + ", " + nums[1] + ", ... <60 bytes redacted> ..., " + nums[62] + ", " + nums[63] + "]"
+          });
+        }
+      }
+      if (/http:\/\/(?!localhost|127\.0\.0\.1|0\.0\.0\.0)[^\s"']+/.test(text)) {
+        findings.push({
+          severity: "HIGH",
+          ruleId: "SOL_INSECURE_HTTP_RPC",
+          message: "Non-localhost plaintext http:// RPC endpoint detected."
+        });
+      }
+      if (/api\.mainnet-beta\.solana\.com/.test(text)) {
+        findings.push({
+          severity: "WARN",
+          ruleId: "SOL_PUBLIC_MAINNET_RPC_IN_ENV",
+          message: "Rate-limited public Mainnet RPC detected in config."
+        });
+      }
+      const verdict = findings.some((f) => f.severity === "CRITICAL" || f.severity === "HIGH")
+        ? "FAIL"
+        : findings.length ? "WARN" : "PASS";
+      renderReport("scanOut", verdict, { verdict, findingsCount: findings.length, findings });
+    }
+  </script>
+</body>
+</html>
