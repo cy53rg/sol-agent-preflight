@@ -99,6 +99,7 @@ Connect `sol-agent-preflight` to Claude Desktop, Cursor, Windsurf, or any MCP-co
 | `sol_x402_verify` | Verifies confirmed SPL `transfer`/`transferChecked` or native SOL `system.transfer` with owner, mint, freshness, reference, and replay protection |
 | `sol_build_pay_url` | Generates spec-compliant `solana:<recipient>?amount=...&spl-token=...&reference=...` URLs |
 | `sol_scan_repo_secrets` | Static scan for 64-byte JSON keypair arrays, Base58 private keys, mnemonics, and `.env` RPC issues |
+| `sol_pq_readiness` | Compute deterministic Solana Ed25519 key-exposure post-quantum readiness (`PASS`/`WARN`/`FAIL`) and NIST FIPS 203/204 payload budgets |
 
 ## TypeScript SDK Example
 
