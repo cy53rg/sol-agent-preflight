@@ -14,7 +14,7 @@
 
 ## 1. Executive Summary (2-Minute Pitch)
 
-`sol-agent-preflight` is a zero-custody TypeScript SDK, 7-tool Model Context Protocol (MCP) server, CLI, and live browser workbench that makes autonomous Solana AI agents, Solana Pay checkouts, and HTTP 402 (x402) USDC/SOL payment endpoints safe by default.
+`sol-agent-preflight` is a post-quantum hardened, zero-custody TypeScript SDK, 8-tool Model Context Protocol (MCP) server, CLI, and live browser workbench that makes autonomous Solana AI agents, Solana Pay checkouts, and HTTP 402 (x402) USDC/SOL payment endpoints safe by default.
 
 As AI agents increasingly hold budgets, pay for APIs via x402, and interact with SPL and Token-2022 assets on Solana, builders repeatedly hit four preventable production failures:
 1. Accepting or transacting with SPL / Token-2022 mints that carry undisclosed `mintAuthority`, `freezeAuthority`, `permanentDelegate`, `transferFeeConfig`, or `nonTransferable` extensions.
@@ -42,8 +42,9 @@ Every core component is working right now in `https://github.com/cy53rg/sol-agen
   - `withSolanaX402`: Framework-agnostic HTTP 402 middleware wrapper.
 - **Static Keypair & RPC Hygiene Guard (`src/audit/keypair-guard.ts`):**
   - Catches leaked 64-byte Solana JSON keypair arrays, Base58 64-byte private keys, 12/24-word mnemonics, embedded RPC API keys, plaintext `http://` RPC URLs, and unignored `id.json` files with redacted reporting.
-- **7-Tool MCP Server + CLI + Live Workbench (`src/mcp/server.ts`, `src/cli/index.ts`, `web/index.html`):**
-  - 7 MCP tools: `sol_preflight_mint`, `sol_preflight_program`, `sol_preflight_wallet`, `sol_x402_challenge`, `sol_x402_verify`, `sol_build_pay_url`, `sol_scan_repo_secrets`.
+- **8-Tool MCP Server + Post-Quantum Security Layer + CLI + Live Workbench (`src/mcp/server.ts`, `src/pq/index.ts`, `cbom.json`, `src/cli/index.ts`, `web/index.html`):**
+  - 8 MCP tools: `sol_preflight_mint`, `sol_preflight_program`, `sol_preflight_wallet`, `sol_x402_challenge`, `sol_x402_verify`, `sol_build_pay_url`, `sol_scan_repo_secrets`, and `sol_pq_readiness`.
+  - **Post-Quantum Security (NIST FIPS 203/204 + WOTS+-SHA256):** Ships native Node.js 24+ `X25519+ML-KEM-768` + `AES-256-GCM` HNDL-resistant envelope encryption, hybrid `Ed25519+ML-DSA-65` and zero-dependency `Ed25519+WOTS+-SHA256` receipt co-signing with 32-byte `SHA3-256` `pqCommitment` anchors, deterministic `PASS / WARN / FAIL` Solana Ed25519 key-exposure & quantum-readiness scoring, CycloneDX 1.6 `cbom.json`, and automated CI tamper/downgrade/payload-budget tests.
   - Live browser workbench at `https://cy53rg.github.io/sol-agent-preflight/`.
 
 ### Live Mainnet & Devnet Verification Evidence

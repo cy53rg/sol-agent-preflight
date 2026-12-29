@@ -142,3 +142,11 @@ const paidEndpoint = withSolanaX402(
 ## License
 
 MIT License. Copyright (c) 2026 MeshFrontLab.
+
+## Post-Quantum Security & Cryptographic Agility (NIST FIPS 203/204)
+
+This repository ships MeshFrontLab's zero-dependency Post-Quantum security layer (`src/pq/index.ts`) and a machine-readable CycloneDX 1.6 Cryptographic Bill of Materials ([cbom.json](cbom.json)):
+
+- **HNDL Defense (NIST FIPS 203):** Native Node.js 24+ hybrid `X25519+ML-KEM-768` + `HKDF-SHA-256` + `AES-256-GCM` envelope encryption with AAD-bound suite headers and algorithm-downgrade rejection.
+- **Hybrid Agile Receipts (NIST FIPS 204 + Hash-Based Fallback):** Dual-signed `Ed25519+ML-DSA-65` and zero-dependency `Ed25519+WOTS+-SHA256` envelopes with 32-byte `SHA3-256` `pqCommitment` anchors and payload-size budget guards.
+- **Quantum-Readiness Auditing & CI Verification:** Deterministic `PASS / WARN / FAIL` scoring (Solana Ed25519 key-exposure auditing, hybrid Ed25519+ML-DSA-65 / WOTS+-SHA256 x402 receipt co-signing, and X25519+ML-KEM-768 HNDL envelope encryption, exposed via MCP tool `sol_pq_readiness`) backed by automated CI round-trip, 1-bit tamper, downgrade, payload-budget, and `cbom.json` validation tests.
