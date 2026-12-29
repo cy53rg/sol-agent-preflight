@@ -137,8 +137,8 @@ function parseToolText(res: { content: unknown }): Record<string, unknown> {
   return JSON.parse(arr[0]?.text ?? "{}") as Record<string, unknown>;
 }
 
-describe("MCP Server E2E over InMemoryTransport (all 7 tools)", () => {
-  it("lists and executes all 7 Solana agent preflight tools end-to-end", async () => {
+describe("MCP Server E2E over InMemoryTransport (all 8 tools)", () => {
+  it("lists and executes all 8 Solana agent preflight tools end-to-end", async () => {
     const server = createSolanaPreflightMcpServer({
       fetchImpl: createMockFetch(),
       nowUnix: () => NOW
@@ -158,6 +158,7 @@ describe("MCP Server E2E over InMemoryTransport (all 7 tools)", () => {
     const names = toolsList.tools.map((t) => t.name).sort();
     expect(names).toEqual([
       "sol_build_pay_url",
+      "sol_pq_readiness",
       "sol_preflight_mint",
       "sol_preflight_program",
       "sol_preflight_wallet",
@@ -233,6 +234,14 @@ describe("MCP Server E2E over InMemoryTransport (all 7 tools)", () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+
+    // 8. sol_pq_readiness
+    const pqRes = await client.callTool({
+      name: "sol_pq_readiness",
+      arguments: { isSmartAccount: true, hasHybridReceipts: true, hasCbom: true, tlsHybridKex: true }
+    });
+    expect(pqRes.isError).toBeFalsy();
+    expect(parseToolText(pqRes).pqReadiness).toBe("PASS");
 
     await client.close();
     await server.close();

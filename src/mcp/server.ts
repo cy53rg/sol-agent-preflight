@@ -18,6 +18,7 @@ import {
   verifySolanaX402Payment
 } from "../x402/index.js";
 import { scanRepoForSolanaSecrets } from "../audit/keypair-guard.js";
+import { evaluatePqReadiness } from "../pq/index.js";
 
 export interface McpServerDeps {
   fetchImpl?: FetchLike;
@@ -283,6 +284,26 @@ export function createSolanaPreflightMcpServer(
           true
         );
       }
+    }
+  );
+
+  server.tool(
+    "sol_pq_readiness",
+    "Evaluate post-quantum readiness for a Solana Ed25519 wallet, BPF Loader upgrade authority, or x402 integration and return a deterministic PASS/WARN/FAIL score and migration guidance.",
+    {
+      address: z.string().optional(),
+      chain: z.string().default("solana-mainnet"),
+      outboundTxCount: z.number().int().nonnegative().default(0),
+      isSmartAccount: z.boolean().default(false),
+      staticUpgradeAdmin: z.boolean().default(false),
+      hardcodedEcrecoverOrBn254: z.boolean().default(false),
+      hasHybridReceipts: z.boolean().default(false),
+      hasCbom: z.boolean().default(false),
+      tlsHybridKex: z.boolean().default(false)
+    },
+    async (args) => {
+      const report = evaluatePqReadiness({ ...args, chain: args.chain ?? "solana-mainnet" });
+      return jsonResult(report, report.pqReadiness === "FAIL");
     }
   );
 
