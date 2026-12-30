@@ -9,12 +9,21 @@ Use this skill before an AI agent interacts with a Solana SPL / Token-2022 mint,
 
 ## MCP Server Setup
 
+Build it once, then point your MCP client at the local file:
+
+```bash
+git clone https://github.com/cy53rg/sol-agent-preflight
+cd sol-agent-preflight
+npm ci
+npm run build
+```
+
 ```json
 {
   "mcpServers": {
     "sol-agent-preflight": {
-      "command": "npx",
-      "args": ["-y", "sol-agent-preflight", "mcp"]
+      "command": "node",
+      "args": ["/path/to/sol-agent-preflight/dist/cli/index.js", "mcp"]
     }
   }
 }
